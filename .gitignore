@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Next.js
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+
+# Environment files (keep .env.example tracked)
+.env
+.env.local
+.env*.local
+
+# Testing & Playwright
+playwright-report/
+test-results/
+coverage/
+
+# OS & Logs
+.DS_Store
+*.log
+npm-debug.log*
