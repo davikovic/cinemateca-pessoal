@@ -1,11 +1,31 @@
 @import "tailwindcss";
 
-:root {
-  --bg-canvas: #141416;
-  --text-primary: #f2ede4;
+@theme inline {
+  --font-serif: var(--font-serif), Georgia, "Times New Roman", serif;
+  --font-sans: var(--font-sans), system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
+:root {
+  --bg-canvas: #141416;
+  --bg-surface: #1e1e21;
+  --bg-elevated: #252529;
+  --border-hairline: #2e2e34;
+  --border-subtle: rgba(242, 237, 228, 0.12);
+  --text-primary: #f2ede4;
+  --text-secondary: #a8a298;
+  --accent-wine: #7e2a38;
+  --accent-wine-hover: #943444;
+  color-scheme: dark;
+}
+
+html,
 body {
   background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  overflow-x: clip;
+}
+
+::selection {
+  background-color: var(--accent-wine);
   color: var(--text-primary);
 }
