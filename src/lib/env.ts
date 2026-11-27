@@ -32,3 +32,11 @@ export function getSessionSecret(): string {
     .update(appPin)
     .digest('hex');
 }
+
+export function getAiCuratorModel(): string {
+  return process.env.AI_CURATOR_MODEL?.trim() || 'google/gemini-2.5-flash';
+}
+
+export function getAiCuratorFallbackModel(): string {
+  return process.env.AI_CURATOR_FALLBACK_MODEL?.trim() || 'openai/gpt-5.4-mini';
+}

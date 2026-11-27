@@ -11,6 +11,7 @@ import { useRouter } from 'next/navigation';
 import type { MovieDTO, MovieStatus, TagCountDTO } from '@/lib/types';
 import { AddMovieModal } from '@/components/AddMovieModal';
 import { DrawSpotlightModal } from '@/components/DrawSpotlightModal';
+import { EditorialNav } from '@/components/EditorialNav';
 import { MovieDetailDrawer } from '@/components/MovieDetailDrawer';
 import { PosterGrid } from '@/components/PosterGrid';
 
@@ -258,6 +259,7 @@ export function CinematecaApp() {
         <header className="border-b border-[#2E2E34] pb-8">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
             <div className="min-w-0">
+              <EditorialNav active="acervo" />
               <p className="text-[11px] uppercase tracking-[0.22em] text-[#A8A298]">
                 Arquivo cinematográfico
               </p>
