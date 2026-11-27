@@ -74,7 +74,7 @@ export default function PinPage() {
               id="pin-input"
               name="pin"
               type="password"
-              inputMode="numeric"
+              inputMode="text"
               autoComplete="current-password"
               autoFocus
               value={pin}
