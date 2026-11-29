@@ -1,9 +1,9 @@
 import type { Metadata, Viewport } from 'next';
-import { Cormorant_Garamond, Plus_Jakarta_Sans } from 'next/font/google';
+import { IBM_Plex_Sans, Newsreader } from 'next/font/google';
 import { SwRegister } from '@/components/SwRegister';
 import './globals.css';
 
-const cormorant = Cormorant_Garamond({
+const newsreader = Newsreader({
   subsets: ['latin'],
   weight: ['400', '500', '600'],
   style: ['normal', 'italic'],
@@ -11,7 +11,7 @@ const cormorant = Cormorant_Garamond({
   display: 'swap',
 });
 
-const jakarta = Plus_Jakarta_Sans({
+const ibmPlexSans = IBM_Plex_Sans({
   subsets: ['latin'],
   weight: ['400', '500', '600'],
   variable: '--font-sans',
@@ -48,7 +48,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="pt-BR" className={`${cormorant.variable} ${jakarta.variable}`}>
+    <html lang="pt-BR" className={`${newsreader.variable} ${ibmPlexSans.variable}`}>
       <body className="min-h-screen bg-[#141416] text-[#F2EDE4] font-sans antialiased overflow-x-clip">
         <SwRegister />
         {children}
