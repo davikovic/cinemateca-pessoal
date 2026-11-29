@@ -1,6 +1,7 @@
 import 'server-only';
 import { getTmdbApiKey } from './env';
-import type { TmdbMoviePreview, TmdbSearchItem } from './types';
+import type { TmdbMoviePreview, TmdbSearchItem, WatchProvidersDTO } from './types';
+import { normalizeProviderGroup, type RawTmdbProvider } from './watch-providers';
 
 const TMDB_API_BASE = 'https://api.themoviedb.org/3';
 const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p/w500';
@@ -265,4 +266,68 @@ export async function getTmdbMovieDetails(tmdbId: number): Promise<TmdbMoviePrev
     overview,
     originalLanguage,
   };
+}
+
+interface TmdbWatchProvidersCountry {
+  link?: string | null;
+  flatrate?: RawTmdbProvider[];
+  free?: RawTmdbProvider[];
+  ads?: RawTmdbProvider[];
+  rent?: RawTmdbProvider[];
+  buy?: RawTmdbProvider[];
+}
+
+interface TmdbWatchProvidersResponse {
+  id?: number;
+  results?: Record<string, TmdbWatchProvidersCountry>;
+}
+
+const WATCH_PROVIDERS_TTL_MS = 6 * 60 * 60 * 1000;
+const watchProvidersCache = new Map<string, { expiresAt: number; data: WatchProvidersDTO }>();
+
+export function clearWatchProvidersCache(): void {
+  watchProvidersCache.clear();
+}
+
+export async function getTmdbWatchProviders(
+  tmdbId: number,
+  movieTitle?: string,
+): Promise<WatchProvidersDTO> {
+  if (!Number.isInteger(tmdbId) || tmdbId <= 0) {
+    throw new TmdbNotFoundError('ID do TMDB inválido.');
+  }
+
+  const normalizedTitle = movieTitle?.trim() || '';
+  const cacheKey = `${tmdbId}:${normalizedTitle.toLowerCase()}`;
+  const cached = watchProvidersCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+
+  const response = await tmdbFetch<TmdbWatchProvidersResponse>(`/movie/${tmdbId}/watch/providers`);
+  const br = response.results?.BR;
+  const fallbackUrl = br?.link?.trim() || `https://www.themoviedb.org/movie/${tmdbId}/watch?locale=BR`;
+
+  const resolvedTitle =
+    normalizedTitle ||
+    (await getTmdbMovieDetails(tmdbId).then((m) => m.title).catch(() => ''));
+
+  const freeRaw = [...(br?.free ?? []), ...(br?.ads ?? [])];
+
+  const data: WatchProvidersDTO = {
+    tmdbId,
+    region: 'BR',
+    tmdbWatchUrl: br ? fallbackUrl : null,
+    flatrate: normalizeProviderGroup(br?.flatrate, 'flatrate', resolvedTitle, fallbackUrl),
+    free: normalizeProviderGroup(freeRaw, 'free', resolvedTitle, fallbackUrl),
+    rent: normalizeProviderGroup(br?.rent, 'rent', resolvedTitle, fallbackUrl),
+    buy: normalizeProviderGroup(br?.buy, 'buy', resolvedTitle, fallbackUrl),
+  };
+
+  watchProvidersCache.set(cacheKey, {
+    expiresAt: Date.now() + WATCH_PROVIDERS_TTL_MS,
+    data,
+  });
+
+  return data;
 }

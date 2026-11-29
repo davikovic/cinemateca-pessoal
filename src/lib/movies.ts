@@ -9,6 +9,7 @@ import type {
   MovieRating,
   MovieSource,
   MovieStatus,
+  ProfileMovieRatingSummaryDTO,
   TagCountDTO,
   TagDTO,
 } from './types';
@@ -205,21 +206,48 @@ function escapeLikePattern(input: string): string {
   return input.replace(/[\\%_]/g, '\\$&');
 }
 
-async function attachTagsToMovies(rows: MovieRow[]): Promise<MovieDTO[]> {
+interface OtherProfileRatingRow {
+  movie_id: string;
+  profile_id: string;
+  name: string;
+  monogram: string;
+  status: MovieStatus;
+  rating: MovieRating | null;
+}
+
+async function attachTagsToMovies(
+  rows: MovieRow[],
+  profileId?: string,
+): Promise<MovieDTO[]> {
   if (rows.length === 0) {
     return [];
   }
 
   const sql = getSql();
   const movieIds = rows.map((row) => row.id);
-  const tagRows = (await sql.query(
+  const tagRowsPromise = sql.query(
     `SELECT mt.movie_id, t.id, t.name, t.slug
      FROM movie_tags mt
      INNER JOIN tags t ON t.id = mt.tag_id
      WHERE mt.movie_id = ANY($1::uuid[])
      ORDER BY mt.created_at ASC, t.name ASC`,
     [movieIds],
-  )) as MovieTagRow[];
+  );
+
+  const otherProfilesPromise = profileId
+    ? sql.query(
+        `SELECT pm.movie_id, p.id AS profile_id, p.name, p.monogram, pm.status, pm.rating
+         FROM profile_movies pm
+         INNER JOIN profiles p ON p.id = pm.profile_id
+         WHERE pm.movie_id = ANY($1::uuid[]) AND pm.profile_id <> $2
+         ORDER BY p.is_default DESC, p.created_at ASC`,
+        [movieIds, profileId],
+      )
+    : Promise.resolve([]);
+
+  const [rawTagRows, rawOtherRows] = await Promise.all([tagRowsPromise, otherProfilesPromise]);
+  const tagRows = rawTagRows as MovieTagRow[];
+  const otherRows = rawOtherRows as OtherProfileRatingRow[];
 
   const tagsByMovieId = new Map<string, TagDTO[]>();
   for (const row of tagRows) {
@@ -232,17 +260,52 @@ async function attachTagsToMovies(rows: MovieRow[]): Promise<MovieDTO[]> {
     tagsByMovieId.set(row.movie_id, existing);
   }
 
-  return rows.map((row) => mapMovieRow(row, tagsByMovieId.get(row.id) ?? []));
+  const otherByMovieId = new Map<string, ProfileMovieRatingSummaryDTO[]>();
+  for (const row of otherRows) {
+    const existing = otherByMovieId.get(row.movie_id) ?? [];
+    existing.push({
+      profileId: row.profile_id,
+      name: row.name,
+      monogram: row.monogram,
+      status: row.status,
+      rating: row.rating,
+    });
+    otherByMovieId.set(row.movie_id, existing);
+  }
+
+  return rows.map((row) => {
+    const dto = mapMovieRow(row, tagsByMovieId.get(row.id) ?? []);
+    if (profileId) {
+      dto.otherProfiles = otherByMovieId.get(row.id) ?? [];
+    }
+    return dto;
+  });
 }
 
-async function getMovieById(id: string): Promise<MovieDTO> {
+async function getMovieById(id: string, profileId?: string): Promise<MovieDTO> {
   const sql = getSql();
-  const rows = (await sql.query('SELECT * FROM movies WHERE id = $1 LIMIT 1', [id])) as MovieRow[];
+  const rows = (profileId
+    ? await sql.query(
+        `SELECT
+           m.id, m.tmdb_id, m.source, m.title, m.original_title, m.director,
+           m.release_year, m.overview, m.poster_url, m.original_language,
+           COALESCE(pm.status, 'want_to_watch') AS status,
+           pm.rating AS rating,
+           pm.watched_at AS watched_at,
+           m.created_at,
+           m.updated_at
+         FROM movies m
+         LEFT JOIN profile_movies pm ON pm.movie_id = m.id AND pm.profile_id = $2
+         WHERE m.id = $1
+         LIMIT 1`,
+        [id, profileId],
+      )
+    : await sql.query('SELECT * FROM movies WHERE id = $1 LIMIT 1', [id])) as MovieRow[];
   const row = rows[0];
   if (!row) {
     throw new NotFoundError();
   }
-  const [movie] = await attachTagsToMovies([row]);
+  const [movie] = await attachTagsToMovies([row], profileId);
   return movie!;
 }
 
@@ -281,16 +344,36 @@ export async function listMovies(filters?: {
   status?: string | null;
   tag?: string | null;
   q?: string | null;
+  profileId?: string;
 }): Promise<{ movies: MovieDTO[]; tags: TagCountDTO[] }> {
   const sql = getSql();
   const conditions: string[] = [];
   const params: unknown[] = [];
+  const profileId = filters?.profileId;
+
+  let joinClause = '';
+  let selectClause = 'm.*';
+  if (profileId) {
+    params.push(profileId);
+    joinClause = `LEFT JOIN profile_movies pm ON pm.movie_id = m.id AND pm.profile_id = $${params.length}`;
+    selectClause = `m.id, m.tmdb_id, m.source, m.title, m.original_title, m.director,
+      m.release_year, m.overview, m.poster_url, m.original_language,
+      COALESCE(pm.status, 'want_to_watch') AS status,
+      pm.rating AS rating,
+      pm.watched_at AS watched_at,
+      m.created_at,
+      m.updated_at`;
+  }
 
   const rawStatus = filters?.status?.trim();
   if (rawStatus && rawStatus !== 'all') {
     const status = validateStatus(rawStatus);
     params.push(status);
-    conditions.push(`m.status = $${params.length}`);
+    conditions.push(
+      profileId
+        ? `COALESCE(pm.status, 'want_to_watch') = $${params.length}`
+        : `m.status = $${params.length}`,
+    );
   }
 
   const rawTag = filters?.tag?.trim();
@@ -320,7 +403,7 @@ export async function listMovies(filters?: {
   }
 
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-  const moviesQuery = `SELECT m.* FROM movies m ${whereClause} ORDER BY m.created_at DESC`;
+  const moviesQuery = `SELECT ${selectClause} FROM movies m ${joinClause} ${whereClause} ORDER BY m.created_at DESC`;
 
   const [rawMovieRows, rawTagCountRows] = await Promise.all([
     sql.query(moviesQuery, params),
@@ -336,7 +419,7 @@ export async function listMovies(filters?: {
   const movieRows = rawMovieRows as MovieRow[];
   const tagCountRows = rawTagCountRows as TagCountDTO[];
 
-  const movies = await attachTagsToMovies(movieRows);
+  const movies = await attachTagsToMovies(movieRows, profileId);
 
   return {
     movies,
@@ -349,6 +432,7 @@ export async function createMovieFromTmdb(input: {
   status?: unknown;
   rating?: unknown;
   tags?: unknown;
+  profileId?: string;
 }): Promise<MovieDTO> {
   if (
     typeof input.tmdbId !== 'number' ||
@@ -424,7 +508,20 @@ export async function createMovieFromTmdb(input: {
     await syncMovieTags(insertedId, tags);
   }
 
-  return getMovieById(insertedId);
+  if (input.profileId) {
+    await sql.query(
+      `INSERT INTO profile_movies (profile_id, movie_id, status, rating, watched_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, NOW())
+       ON CONFLICT (profile_id, movie_id) DO UPDATE
+       SET status = EXCLUDED.status,
+           rating = EXCLUDED.rating,
+           watched_at = EXCLUDED.watched_at,
+           updated_at = NOW()`,
+      [input.profileId, insertedId, status, rating, watchedAt],
+    );
+  }
+
+  return getMovieById(insertedId, input.profileId);
 }
 
 export async function createManualMovie(input: {
@@ -436,6 +533,7 @@ export async function createManualMovie(input: {
   status?: unknown;
   rating?: unknown;
   tags?: unknown;
+  profileId?: string;
 }): Promise<MovieDTO> {
   const title = validateTitle(input.title);
   const director = validateOptionalText(input.director, 300, 'Diretor');
@@ -465,7 +563,20 @@ export async function createManualMovie(input: {
     await syncMovieTags(insertedId, tags);
   }
 
-  return getMovieById(insertedId);
+  if (input.profileId) {
+    await sql.query(
+      `INSERT INTO profile_movies (profile_id, movie_id, status, rating, watched_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, NOW())
+       ON CONFLICT (profile_id, movie_id) DO UPDATE
+       SET status = EXCLUDED.status,
+           rating = EXCLUDED.rating,
+           watched_at = EXCLUDED.watched_at,
+           updated_at = NOW()`,
+      [input.profileId, insertedId, status, rating, watchedAt],
+    );
+  }
+
+  return getMovieById(insertedId, input.profileId);
 }
 
 export async function updateMovie(
@@ -479,15 +590,30 @@ export async function updateMovie(
     releaseYear?: unknown;
     overview?: unknown;
     posterUrl?: unknown;
+    profileId?: string;
   },
 ): Promise<MovieDTO> {
   const movieId = validateUuid(id);
   const sql = getSql();
+  const profileId = patch.profileId;
 
-  const existingRows = (await sql.query(
-    'SELECT * FROM movies WHERE id = $1 LIMIT 1',
-    [movieId],
-  )) as MovieRow[];
+  const existingRows = (profileId
+    ? await sql.query(
+        `SELECT
+           m.id, m.tmdb_id, m.source, m.title, m.original_title, m.director,
+           m.release_year, m.overview, m.poster_url, m.original_language,
+           COALESCE(pm.status, 'want_to_watch') AS status,
+           pm.rating AS rating,
+           pm.watched_at AS watched_at,
+           m.created_at,
+           m.updated_at
+         FROM movies m
+         LEFT JOIN profile_movies pm ON pm.movie_id = m.id AND pm.profile_id = $2
+         WHERE m.id = $1
+         LIMIT 1`,
+        [movieId, profileId],
+      )
+    : await sql.query('SELECT * FROM movies WHERE id = $1 LIMIT 1', [movieId])) as MovieRow[];
   const existing = existingRows[0];
 
   if (!existing) {
@@ -536,36 +662,68 @@ export async function updateMovie(
 
   const nextTags = patch.tags !== undefined ? normalizeTagList(patch.tags) : undefined;
 
-  await sql.query(
-    `UPDATE movies
-     SET title = $1,
-         director = $2,
-         release_year = $3,
-         overview = $4,
-         poster_url = $5,
-         status = $6,
-         rating = $7,
-         watched_at = $8,
-         updated_at = NOW()
-     WHERE id = $9`,
-    [
-      nextTitle,
-      nextDirector,
-      nextReleaseYear,
-      nextOverview,
-      nextPosterUrl,
-      nextStatus,
-      nextRating,
-      nextWatchedAt,
-      movieId,
-    ],
-  );
+  if (profileId) {
+    await sql.query(
+      `UPDATE movies
+       SET title = $1,
+           director = $2,
+           release_year = $3,
+           overview = $4,
+           poster_url = $5,
+           updated_at = NOW()
+       WHERE id = $6`,
+      [
+        nextTitle,
+        nextDirector,
+        nextReleaseYear,
+        nextOverview,
+        nextPosterUrl,
+        movieId,
+      ],
+    );
+
+    await sql.query(
+      `INSERT INTO profile_movies (profile_id, movie_id, status, rating, watched_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, NOW())
+       ON CONFLICT (profile_id, movie_id) DO UPDATE
+       SET status = EXCLUDED.status,
+           rating = EXCLUDED.rating,
+           watched_at = EXCLUDED.watched_at,
+           updated_at = NOW()`,
+      [profileId, movieId, nextStatus, nextRating, nextWatchedAt],
+    );
+  } else {
+    await sql.query(
+      `UPDATE movies
+       SET title = $1,
+           director = $2,
+           release_year = $3,
+           overview = $4,
+           poster_url = $5,
+           status = $6,
+           rating = $7,
+           watched_at = $8,
+           updated_at = NOW()
+       WHERE id = $9`,
+      [
+        nextTitle,
+        nextDirector,
+        nextReleaseYear,
+        nextOverview,
+        nextPosterUrl,
+        nextStatus,
+        nextRating,
+        nextWatchedAt,
+        movieId,
+      ],
+    );
+  }
 
   if (nextTags !== undefined) {
     await syncMovieTags(movieId, nextTags);
   }
 
-  return getMovieById(movieId);
+  return getMovieById(movieId, profileId);
 }
 
 export async function deleteMovie(id: string): Promise<void> {
@@ -584,28 +742,48 @@ export async function deleteMovie(id: string): Promise<void> {
 export async function drawMovie(options?: {
   tag?: string | null;
   excludeId?: string | null;
+  profileId?: string;
 }): Promise<DrawResponseDTO> {
   const rawTag = options?.tag?.trim() ?? '';
   const filterTag = rawTag ? slugifyTag(rawTag) : null;
+  const profileId = options?.profileId;
 
   const rawExcludeId = options?.excludeId?.trim() ?? '';
   const excludeId = rawExcludeId ? validateUuid(rawExcludeId, 'excludeId') : null;
 
   const sql = getSql();
-  const candidateRows = (filterTag
-    ? await sql.query(
-        `SELECT m.id
-         FROM movies m
-         INNER JOIN movie_tags mt ON mt.movie_id = m.id
-         INNER JOIN tags t ON t.id = mt.tag_id
-         WHERE m.status = 'want_to_watch' AND t.slug = $1`,
-        [filterTag],
-      )
-    : await sql.query(
-        `SELECT m.id
-         FROM movies m
-         WHERE m.status = 'want_to_watch'`,
-      )) as { id: string }[];
+  const candidateRows = (profileId
+    ? filterTag
+      ? await sql.query(
+          `SELECT m.id
+           FROM movies m
+           INNER JOIN movie_tags mt ON mt.movie_id = m.id
+           INNER JOIN tags t ON t.id = mt.tag_id
+           LEFT JOIN profile_movies pm ON pm.movie_id = m.id AND pm.profile_id = $2
+           WHERE COALESCE(pm.status, 'want_to_watch') = 'want_to_watch' AND t.slug = $1`,
+          [filterTag, profileId],
+        )
+      : await sql.query(
+          `SELECT m.id
+           FROM movies m
+           LEFT JOIN profile_movies pm ON pm.movie_id = m.id AND pm.profile_id = $1
+           WHERE COALESCE(pm.status, 'want_to_watch') = 'want_to_watch'`,
+          [profileId],
+        )
+    : filterTag
+      ? await sql.query(
+          `SELECT m.id
+           FROM movies m
+           INNER JOIN movie_tags mt ON mt.movie_id = m.id
+           INNER JOIN tags t ON t.id = mt.tag_id
+           WHERE m.status = 'want_to_watch' AND t.slug = $1`,
+          [filterTag],
+        )
+      : await sql.query(
+          `SELECT m.id
+           FROM movies m
+           WHERE m.status = 'want_to_watch'`,
+        )) as { id: string }[];
 
   const candidateIds = candidateRows.map((row) => row.id);
   const totalCandidates = candidateIds.length;
@@ -625,7 +803,7 @@ export async function drawMovie(options?: {
       : candidateIds;
 
   const chosenId = pool[randomInt(0, pool.length)]!;
-  const movie = await getMovieById(chosenId);
+  const movie = await getMovieById(chosenId, profileId);
 
   return {
     movie,

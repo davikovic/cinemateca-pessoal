@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { requireApiSession } from '@/lib/auth';
 import { isValidationError, NotFoundError } from '@/lib/curators';
 import { addDossierItemToCatalog } from '@/lib/dossiers';
+import { tryResolveActiveProfile } from '@/lib/profiles';
 import { TmdbNotFoundError, TmdbUpstreamError } from '@/lib/tmdb';
 
 interface RouteContext {
@@ -19,7 +20,8 @@ export async function POST(
 
   try {
     const { itemId } = await context.params;
-    const result = await addDossierItemToCatalog(itemId);
+    const activeProfile = await tryResolveActiveProfile();
+    const result = await addDossierItemToCatalog(itemId, activeProfile?.id);
     return NextResponse.json(result, { status: 200 });
   } catch (error) {
     if (error instanceof NotFoundError || error instanceof TmdbNotFoundError) {

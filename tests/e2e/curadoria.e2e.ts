@@ -1168,7 +1168,31 @@ async function setupCuradoriaMocks(
     await route.fulfill({ status: 405, json: { error: 'Method not allowed' } });
   });
 
-  // Defensive /api/tags mock
+  // Defensive /api/tags & /api/profiles & /api/lists mocks
+  await page.route(/\/api\/profiles(\?.*)?$/, async (route: Route) => {
+    await route.fulfill({
+      status: 200,
+      json: {
+        profiles: [
+          {
+            id: '10000000-0000-4000-8000-000000000001',
+            name: 'Principal',
+            slug: 'principal',
+            monogram: 'PR',
+            isDefault: true,
+            createdAt: '2026-11-28T00:00:00.000Z',
+            updatedAt: '2026-11-28T00:00:00.000Z',
+          },
+        ],
+        activeProfileId: '10000000-0000-4000-8000-000000000001',
+      },
+    });
+  });
+
+  await page.route(/\/api\/lists(\?.*)?$/, async (route: Route) => {
+    await route.fulfill({ status: 200, json: { lists: [] } });
+  });
+
   await page.route(/\/api\/tags(\?.*)?$/, async (route: Route) => {
     if (route.request().method() !== 'GET') {
       await route.fulfill({ status: 405, json: { error: 'Method not allowed' } });

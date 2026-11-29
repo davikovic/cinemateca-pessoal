@@ -124,6 +124,47 @@ async function setupApiMocks(page: Page) {
     await route.fulfill({ status: 200, json: { results } });
   });
 
+  await page.route(/\/api\/tmdb\/movie\/\d+\/providers(\?.*)?$/, async (route: Route) => {
+    await route.fulfill({
+      status: 200,
+      json: {
+        providers: {
+          tmdbId: 129,
+          region: 'BR',
+          tmdbWatchUrl: null,
+          flatrate: [],
+          free: [],
+          rent: [],
+          buy: [],
+        },
+      },
+    });
+  });
+
+  await page.route(/\/api\/profiles(\?.*)?$/, async (route: Route) => {
+    await route.fulfill({
+      status: 200,
+      json: {
+        profiles: [
+          {
+            id: '10000000-0000-4000-8000-000000000001',
+            name: 'Principal',
+            slug: 'principal',
+            monogram: 'PR',
+            isDefault: true,
+            createdAt: '2026-11-28T00:00:00.000Z',
+            updatedAt: '2026-11-28T00:00:00.000Z',
+          },
+        ],
+        activeProfileId: '10000000-0000-4000-8000-000000000001',
+      },
+    });
+  });
+
+  await page.route(/\/api\/lists(\?.*)?$/, async (route: Route) => {
+    await route.fulfill({ status: 200, json: { lists: [] } });
+  });
+
   await page.route(/\/api\/tmdb\/movie\/\d+(\?.*)?$/, async (route: Route) => {
     await route.fulfill({
       status: 200,

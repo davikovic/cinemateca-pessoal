@@ -7,6 +7,7 @@ import {
   isValidationError,
   listMovies,
 } from '@/lib/movies';
+import { tryResolveActiveProfile } from '@/lib/profiles';
 import { TmdbNotFoundError, TmdbUpstreamError } from '@/lib/tmdb';
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
@@ -16,11 +17,12 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   }
 
   try {
+    const activeProfile = await tryResolveActiveProfile();
     const status = request.nextUrl.searchParams.get('status');
     const tag = request.nextUrl.searchParams.get('tag');
     const q = request.nextUrl.searchParams.get('q');
 
-    const data = await listMovies({ status, tag, q });
+    const data = await listMovies({ status, tag, q, profileId: activeProfile?.id });
     return NextResponse.json(data, { status: 200 });
   } catch (error) {
     if (isValidationError(error) && error instanceof Error) {
@@ -53,12 +55,15 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const payload = body as Record<string, unknown>;
 
   try {
+    const activeProfile = await tryResolveActiveProfile();
+
     if (payload.mode === 'tmdb') {
       const movie = await createMovieFromTmdb({
         tmdbId: payload.tmdbId,
         status: payload.status,
         rating: payload.rating,
         tags: payload.tags,
+        profileId: activeProfile?.id,
       });
       return NextResponse.json({ movie }, { status: 201 });
     }
@@ -73,6 +78,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         status: payload.status,
         rating: payload.rating,
         tags: payload.tags,
+        profileId: activeProfile?.id,
       });
       return NextResponse.json({ movie }, { status: 201 });
     }

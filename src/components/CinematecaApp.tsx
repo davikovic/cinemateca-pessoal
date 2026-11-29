@@ -259,7 +259,13 @@ export function CinematecaApp() {
         <header className="border-b border-[#2E2E34] pb-8">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
             <div className="min-w-0">
-              <EditorialNav active="acervo" />
+              <EditorialNav
+                active="acervo"
+                onProfileChanged={() => {
+                  setSelectedMovie(null);
+                  void loadCatalog(statusFilter, tagFilter, deferredSearch, true);
+                }}
+              />
               <p className="text-[11px] uppercase tracking-[0.22em] text-[#A8A298]">
                 Arquivo cinematográfico
               </p>

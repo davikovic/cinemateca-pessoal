@@ -2,7 +2,15 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { RATING_LABELS, STATUS_LABELS } from '@/lib/constants';
-import type { MovieDTO, MovieRating, MovieStatus, TagCountDTO } from '@/lib/types';
+import type {
+  MovieDTO,
+  MovieListSummaryDTO,
+  MovieRating,
+  MovieStatus,
+  TagCountDTO,
+  WatchProviderItemDTO,
+  WatchProvidersDTO,
+} from '@/lib/types';
 import { PosterArtwork } from '@/components/PosterArtwork';
 import { TagInput } from '@/components/TagInput';
 
@@ -36,6 +44,76 @@ export function MovieDetailDrawer({
   const [editYear, setEditYear] = useState(movie.releaseYear ? String(movie.releaseYear) : '');
   const [editPosterUrl, setEditPosterUrl] = useState(movie.posterUrl ?? '');
   const [editOverview, setEditOverview] = useState(movie.overview ?? '');
+
+  const [providers, setProviders] = useState<WatchProvidersDTO | null>(null);
+  const [loadingProviders, setLoadingProviders] = useState(Boolean(movie.tmdbId));
+  const [providersError, setProvidersError] = useState(false);
+
+  const [ownedLists, setOwnedLists] = useState<MovieListSummaryDTO[]>([]);
+  const [loadingLists, setLoadingLists] = useState(true);
+  const [togglingListId, setTogglingListId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!movie.tmdbId) {
+      return;
+    }
+
+    let active = true;
+
+    async function loadProviders() {
+      try {
+        const res = await fetch(
+          `/api/tmdb/movie/${movie.tmdbId}/providers?title=${encodeURIComponent(movie.title)}`,
+        );
+        if (!active) return;
+        if (!res.ok) {
+          setProvidersError(true);
+          return;
+        }
+        const data = (await res.json().catch(() => null)) as {
+          providers?: WatchProvidersDTO;
+        } | null;
+        if (!active) return;
+        setProviders(data?.providers ?? null);
+      } catch {
+        if (active) setProvidersError(true);
+      } finally {
+        if (active) setLoadingProviders(false);
+      }
+    }
+
+    void loadProviders();
+    return () => {
+      active = false;
+    };
+  }, [movie.title, movie.tmdbId]);
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadLists() {
+      try {
+        const res = await fetch(`/api/lists?movieId=${encodeURIComponent(movie.id)}`);
+        if (!active || !res.ok) {
+          return;
+        }
+        const data = (await res.json().catch(() => null)) as {
+          lists?: MovieListSummaryDTO[];
+        } | null;
+        if (!active || !data?.lists) return;
+        setOwnedLists(data.lists);
+      } catch {
+        // Silent fallback when lists endpoint is not mocked
+      } finally {
+        if (active) setLoadingLists(false);
+      }
+    }
+
+    void loadLists();
+    return () => {
+      active = false;
+    };
+  }, [movie.id]);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -112,6 +190,56 @@ export function MovieDetailDrawer({
 
   function handleTagsChange(nextTags: string[]) {
     void patchMovie({ tags: nextTags });
+  }
+
+  async function handleToggleListMembership(list: MovieListSummaryDTO) {
+    if (togglingListId) return;
+    setTogglingListId(list.id);
+    setError(null);
+    const currentlyInList = Boolean(list.containsMovie);
+
+    setOwnedLists((prev) =>
+      prev.map((item) =>
+        item.id === list.id ? { ...item, containsMovie: !currentlyInList } : item,
+      ),
+    );
+
+    try {
+      const url = currentlyInList
+        ? `/api/lists/${list.id}/items?movieId=${encodeURIComponent(movie.id)}`
+        : `/api/lists/${list.id}/items`;
+
+      const res = await fetch(url, {
+        method: currentlyInList ? 'DELETE' : 'POST',
+        headers: currentlyInList ? undefined : { 'Content-Type': 'application/json' },
+        body: currentlyInList ? undefined : JSON.stringify({ movieId: movie.id }),
+      });
+
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
+
+      if (!res.ok) {
+        const data = (await res.json().catch(() => null)) as { error?: string } | null;
+        setError(data?.error || 'Não foi possível atualizar a lista.');
+        setOwnedLists((prev) =>
+          prev.map((item) =>
+            item.id === list.id ? { ...item, containsMovie: currentlyInList } : item,
+          ),
+        );
+        return;
+      }
+    } catch {
+      setError('Erro de conexão ao atualizar a lista.');
+      setOwnedLists((prev) =>
+        prev.map((item) =>
+          item.id === list.id ? { ...item, containsMovie: currentlyInList } : item,
+        ),
+      );
+    } finally {
+      setTogglingListId(null);
+    }
   }
 
   async function handleSaveMetadata(event: FormEvent<HTMLFormElement>) {
@@ -425,6 +553,120 @@ export function MovieDetailDrawer({
             disabled={saving}
             inputId="detail-tags-input"
           />
+
+          {movie.otherProfiles && movie.otherProfiles.length > 0 ? (
+            <div className="border-t border-[#2E2E34] pt-5">
+              <p className="text-[11px] uppercase tracking-[0.14em] text-[#A8A298]">
+                Outros perfis
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {movie.otherProfiles.map((other) => (
+                  <span
+                    key={other.profileId}
+                    className="rounded-[2px] border border-[#2E2E34] bg-[#141416] px-2.5 py-1 text-xs text-[#F2EDE4]"
+                  >
+                    <span className="text-[#A8A298]">{other.name}: </span>
+                    {other.rating ? RATING_LABELS[other.rating] : STATUS_LABELS[other.status]}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          <div className="border-t border-[#2E2E34] pt-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] uppercase tracking-[0.14em] text-[#A8A298]">
+                Onde assistir (Brasil)
+              </p>
+              {providers?.tmdbWatchUrl ? (
+                <a
+                  href={providers.tmdbWatchUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[11px] uppercase tracking-[0.12em] text-[#A8A298] hover:text-[#F2EDE4] underline"
+                >
+                  TMDB / JustWatch
+                </a>
+              ) : null}
+            </div>
+
+            {!movie.tmdbId ? (
+              <p className="text-xs text-[#A8A298]">
+                Cadastro manual sem vínculo TMDB — disponibilidade indisponível.
+              </p>
+            ) : loadingProviders ? (
+              <p className="text-xs text-[#A8A298]">Consultando disponibilidade no Brasil...</p>
+            ) : providersError ? (
+              <p className="text-xs text-[#A8A298]">
+                Não foi possível consultar provedores no momento.
+              </p>
+            ) : providers &&
+              (providers.flatrate.length > 0 ||
+                providers.free.length > 0 ||
+                providers.rent.length > 0 ||
+                providers.buy.length > 0) ? (
+              <div className="space-y-3">
+                {(
+                  [
+                    ['Assinatura', providers.flatrate],
+                    ['Grátis', providers.free],
+                    ['Aluguel', providers.rent],
+                    ['Compra', providers.buy],
+                  ] as Array<[string, WatchProviderItemDTO[]]>
+                )
+                  .filter(([, group]) => group.length > 0)
+                  .map(([groupLabel, group]) => (
+                    <div key={groupLabel} className="space-y-1.5">
+                      <p className="text-[10px] uppercase tracking-[0.14em] text-[#A8A298]">
+                        {groupLabel}
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {group.map((provider) => (
+                          <a
+                            key={`${groupLabel}-${provider.providerId}-${provider.name}`}
+                            href={provider.watchUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-2 rounded-[2px] border border-[#2E2E34] bg-[#141416] px-3 py-1.5 text-xs text-[#F2EDE4] hover:border-[#7E2A38] transition-colors"
+                          >
+                            <span>Assistir · {provider.name}</span>
+                          </a>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            ) : (
+              <p className="text-xs text-[#A8A298]">
+                Nenhuma opção registrada no Brasil no momento via JustWatch.
+              </p>
+            )}
+          </div>
+
+          {!loadingLists && ownedLists.length > 0 ? (
+            <div className="border-t border-[#2E2E34] pt-5 space-y-2.5">
+              <p className="text-[11px] uppercase tracking-[0.14em] text-[#A8A298]">
+                Adicionar à lista
+              </p>
+              <div className="space-y-1.5">
+                {ownedLists.map((list) => (
+                  <label
+                    key={list.id}
+                    className="flex items-center gap-2.5 text-xs text-[#F2EDE4] cursor-pointer"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={Boolean(list.containsMovie)}
+                      disabled={togglingListId === list.id}
+                      onChange={() => void handleToggleListMembership(list)}
+                      className="h-4 w-4 accent-[#7E2A38]"
+                    />
+                    <span>{list.title}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          ) : null}
 
           {error ? (
             <p role="alert" className="border-l-2 border-[#7E2A38] pl-3 text-xs text-[#F2EDE4]">

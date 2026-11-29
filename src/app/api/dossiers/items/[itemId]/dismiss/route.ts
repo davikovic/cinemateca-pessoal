@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { requireApiSession } from '@/lib/auth';
 import { isValidationError, NotFoundError } from '@/lib/curators';
 import { dismissDossierItem } from '@/lib/dossiers';
+import { tryResolveActiveProfile } from '@/lib/profiles';
 
 interface RouteContext {
   params: Promise<{ itemId: string }>;
@@ -18,7 +19,8 @@ export async function POST(
 
   try {
     const { itemId } = await context.params;
-    const item = await dismissDossierItem(itemId);
+    const activeProfile = await tryResolveActiveProfile();
+    const item = await dismissDossierItem(itemId, activeProfile?.id);
     return NextResponse.json({ item }, { status: 200 });
   } catch (error) {
     if (error instanceof NotFoundError) {

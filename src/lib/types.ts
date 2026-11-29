@@ -34,6 +34,7 @@ export interface MovieDTO {
   watchedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  otherProfiles?: ProfileMovieRatingSummaryDTO[];
 }
 
 export interface TmdbSearchItem {
@@ -126,4 +127,62 @@ export interface DossierDTO {
   modelUsed: string;
   createdAt: string;
   items: DossierItemDTO[];
+}
+
+export interface ProfileDTO {
+  id: string;
+  name: string;
+  slug: string;
+  monogram: string;
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProfileMovieRatingSummaryDTO {
+  profileId: string;
+  name: string;
+  monogram: string;
+  status: MovieStatus;
+  rating: MovieRating | null;
+}
+
+export type WatchProviderCategory = 'flatrate' | 'free' | 'rent' | 'buy';
+
+export interface WatchProviderItemDTO {
+  providerId: number;
+  name: string;
+  logoUrl: string | null;
+  watchUrl: string;
+  category: WatchProviderCategory;
+}
+
+export interface WatchProvidersDTO {
+  tmdbId: number;
+  region: 'BR';
+  tmdbWatchUrl: string | null;
+  flatrate: WatchProviderItemDTO[];
+  free: WatchProviderItemDTO[];
+  rent: WatchProviderItemDTO[];
+  buy: WatchProviderItemDTO[];
+}
+
+export interface MovieListSummaryDTO {
+  id: string;
+  profileId: string;
+  ownerName: string;
+  ownerMonogram: string;
+  isOwner: boolean;
+  title: string;
+  description: string;
+  isShared: boolean;
+  movieCount: number;
+  previewPosters: (string | null)[];
+  containsMovie?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MovieListDetailDTO extends MovieListSummaryDTO {
+  movies: MovieDTO[];
 }

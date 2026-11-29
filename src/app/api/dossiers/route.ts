@@ -4,6 +4,7 @@ import { checkAiRateLimit } from '@/lib/ai-rate-limit';
 import { requireApiSession } from '@/lib/auth';
 import { isValidationError, NotFoundError } from '@/lib/curators';
 import { generateAndSaveDossier, listDossiersByCurator } from '@/lib/dossiers';
+import { tryResolveActiveProfile } from '@/lib/profiles';
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const auth = await requireApiSession();
@@ -17,7 +18,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   }
 
   try {
-    const dossiers = await listDossiersByCurator(curatorId);
+    const activeProfile = await tryResolveActiveProfile();
+    const dossiers = await listDossiersByCurator(curatorId, 10, activeProfile?.id);
     return NextResponse.json({ dossiers }, { status: 200 });
   } catch (error) {
     if (error instanceof NotFoundError) {
@@ -61,10 +63,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const payload = body as Record<string, unknown>;
 
   try {
+    const activeProfile = await tryResolveActiveProfile();
     const dossier = await generateAndSaveDossier({
       curatorId: payload.curatorId,
       moodNote: payload.moodNote,
       parentDossierId: payload.parentDossierId,
+      profileId: activeProfile?.id,
     });
     return NextResponse.json({ dossier }, { status: 201 });
   } catch (error) {

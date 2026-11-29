@@ -6,6 +6,7 @@ import {
   NotFoundError,
   updateMovie,
 } from '@/lib/movies';
+import { tryResolveActiveProfile } from '@/lib/profiles';
 
 export async function PATCH(
   request: NextRequest,
@@ -32,6 +33,7 @@ export async function PATCH(
   const payload = body as Record<string, unknown>;
 
   try {
+    const activeProfile = await tryResolveActiveProfile();
     const movie = await updateMovie(id, {
       status: payload.status,
       rating: payload.rating,
@@ -41,6 +43,7 @@ export async function PATCH(
       releaseYear: payload.releaseYear,
       overview: payload.overview,
       posterUrl: payload.posterUrl,
+      profileId: activeProfile?.id,
     });
     return NextResponse.json({ movie }, { status: 200 });
   } catch (error) {

@@ -259,20 +259,30 @@ function buildCatalogContext(movies: MovieDTO[]): CatalogTasteContext {
 export async function listDossiersByCurator(
   curatorId: string,
   limit: number = 10,
+  profileId?: string,
 ): Promise<DossierDTO[]> {
   const validCuratorId = validateUuid(curatorId, 'ID do curador');
   await getCuratorById(validCuratorId);
 
   const sql = getSql();
   const safeLimit = Math.max(1, Math.min(30, Math.floor(limit)));
-  const dossierRows = (await sql.query(
-    `SELECT *
-     FROM curator_dossiers
-     WHERE curator_id = $1
-     ORDER BY created_at DESC
-     LIMIT $2`,
-    [validCuratorId, safeLimit],
-  )) as DossierRow[];
+  const dossierRows = (profileId
+    ? await sql.query(
+        `SELECT *
+         FROM curator_dossiers
+         WHERE curator_id = $1 AND profile_id = $2
+         ORDER BY created_at DESC
+         LIMIT $3`,
+        [validCuratorId, profileId, safeLimit],
+      )
+    : await sql.query(
+        `SELECT *
+         FROM curator_dossiers
+         WHERE curator_id = $1
+         ORDER BY created_at DESC
+         LIMIT $2`,
+        [validCuratorId, safeLimit],
+      )) as DossierRow[];
 
   if (dossierRows.length === 0) {
     return [];
@@ -301,9 +311,11 @@ export async function generateAndSaveDossier(params: {
   curatorId: unknown;
   moodNote?: unknown;
   parentDossierId?: unknown;
+  profileId?: string;
 }): Promise<DossierDTO> {
   const curatorId = validateUuid(params.curatorId, 'ID do curador');
   const curator = await getCuratorById(curatorId);
+  const profileId = params.profileId;
 
   let moodNote: string | null = null;
   if (params.moodNote !== undefined && params.moodNote !== null) {
@@ -325,17 +337,32 @@ export async function generateAndSaveDossier(params: {
   const sql = getSql();
 
   const [{ movies }, rawDismissals, rawRecentPicks] = await Promise.all([
-    listMovies(),
-    sql.query('SELECT tmdb_id, normalized_title, title FROM curator_dismissals'),
-    sql.query(
-      `SELECT cdi.tmdb_id, cdi.title, cdi.release_year
-       FROM curator_dossier_items cdi
-       INNER JOIN curator_dossiers cd ON cd.id = cdi.dossier_id
-       WHERE cd.curator_id = $1
-       ORDER BY cdi.created_at DESC
-       LIMIT 30`,
-      [curatorId],
-    ),
+    listMovies(profileId ? { profileId } : undefined),
+    profileId
+      ? sql.query(
+          'SELECT tmdb_id, normalized_title, title FROM curator_dismissals WHERE profile_id = $1',
+          [profileId],
+        )
+      : sql.query('SELECT tmdb_id, normalized_title, title FROM curator_dismissals'),
+    profileId
+      ? sql.query(
+          `SELECT cdi.tmdb_id, cdi.title, cdi.release_year
+           FROM curator_dossier_items cdi
+           INNER JOIN curator_dossiers cd ON cd.id = cdi.dossier_id
+           WHERE cd.curator_id = $1 AND cd.profile_id = $2
+           ORDER BY cdi.created_at DESC
+           LIMIT 30`,
+          [curatorId, profileId],
+        )
+      : sql.query(
+          `SELECT cdi.tmdb_id, cdi.title, cdi.release_year
+           FROM curator_dossier_items cdi
+           INNER JOIN curator_dossiers cd ON cd.id = cdi.dossier_id
+           WHERE cd.curator_id = $1
+           ORDER BY cdi.created_at DESC
+           LIMIT 30`,
+          [curatorId],
+        ),
   ]);
 
   const dismissalRows = rawDismissals as unknown as DismissalRow[];
@@ -448,12 +475,19 @@ export async function generateAndSaveDossier(params: {
     );
   }
 
-  const insertedDossiers = (await sql.query(
-    `INSERT INTO curator_dossiers (curator_id, mood_note, parent_dossier_id, editorial_intro, model_used)
-     VALUES ($1, $2, $3, $4, $5)
-     RETURNING *`,
-    [curatorId, moodNote, parentDossierId, generated.editorialIntro, generated.modelUsed],
-  )) as DossierRow[];
+  const insertedDossiers = (profileId
+    ? await sql.query(
+        `INSERT INTO curator_dossiers (curator_id, mood_note, parent_dossier_id, editorial_intro, model_used, profile_id)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING *`,
+        [curatorId, moodNote, parentDossierId, generated.editorialIntro, generated.modelUsed, profileId],
+      )
+    : await sql.query(
+        `INSERT INTO curator_dossiers (curator_id, mood_note, parent_dossier_id, editorial_intro, model_used)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING *`,
+        [curatorId, moodNote, parentDossierId, generated.editorialIntro, generated.modelUsed],
+      )) as DossierRow[];
 
   const dossierRow = insertedDossiers[0]!;
   const insertedItems: DossierItemDTO[] = [];
@@ -491,7 +525,10 @@ export async function generateAndSaveDossier(params: {
   return mapDossierRow(dossierRow, insertedItems);
 }
 
-export async function addDossierItemToCatalog(itemId: string): Promise<{
+export async function addDossierItemToCatalog(
+  itemId: string,
+  profileId?: string,
+): Promise<{
   item: DossierItemDTO;
   movie: MovieDTO;
   alreadyInCatalog: boolean;
@@ -521,7 +558,7 @@ export async function addDossierItemToCatalog(itemId: string): Promise<{
   const curator = await getCuratorById(dossierRow.curator_id);
 
   // Check if movie is already in catalog by tmdb_id
-  const { movies: allMovies } = await listMovies();
+  const { movies: allMovies } = await listMovies(profileId ? { profileId } : undefined);
   const existingMovie = allMovies.find((m) => m.tmdbId === Number(itemRow.tmdb_id));
 
   if (existingMovie) {
@@ -549,10 +586,11 @@ export async function addDossierItemToCatalog(itemId: string): Promise<{
       tmdbId: Number(itemRow.tmdb_id),
       status: 'want_to_watch',
       tags: curator.affinityTags,
+      profileId,
     });
   } catch (error) {
     if (error instanceof ConflictError) {
-      const { movies: refreshed } = await listMovies();
+      const { movies: refreshed } = await listMovies(profileId ? { profileId } : undefined);
       const found = refreshed.find((m) => m.id === error.existingMovieId);
       if (!found) {
         throw error;
@@ -580,7 +618,10 @@ export async function addDossierItemToCatalog(itemId: string): Promise<{
   };
 }
 
-export async function dismissDossierItem(itemId: string): Promise<DossierItemDTO> {
+export async function dismissDossierItem(
+  itemId: string,
+  profileId?: string,
+): Promise<DossierItemDTO> {
   const validItemId = validateUuid(itemId, 'ID do item do dossiê');
   const sql = getSql();
 
@@ -600,12 +641,21 @@ export async function dismissDossierItem(itemId: string): Promise<DossierItemDTO
   )) as { curator_id: string }[];
   const curatorId = dossierRows[0]?.curator_id ?? null;
 
-  await sql.query(
-    `INSERT INTO curator_dismissals (tmdb_id, normalized_title, title, curator_id)
-     VALUES ($1, $2, $3, $4)
-     ON CONFLICT (tmdb_id) DO NOTHING`,
-    [Number(itemRow.tmdb_id), normalizeMovieTitle(itemRow.title), itemRow.title, curatorId],
-  );
+  if (profileId) {
+    await sql.query(
+      `INSERT INTO curator_dismissals (tmdb_id, normalized_title, title, curator_id, profile_id)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (profile_id, tmdb_id) WHERE tmdb_id IS NOT NULL DO NOTHING`,
+      [Number(itemRow.tmdb_id), normalizeMovieTitle(itemRow.title), itemRow.title, curatorId, profileId],
+    );
+  } else {
+    await sql.query(
+      `INSERT INTO curator_dismissals (tmdb_id, normalized_title, title, curator_id)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (tmdb_id) DO NOTHING`,
+      [Number(itemRow.tmdb_id), normalizeMovieTitle(itemRow.title), itemRow.title, curatorId],
+    );
+  }
 
   const updatedRows = (await sql.query(
     `UPDATE curator_dossier_items

@@ -287,7 +287,14 @@ export function CuradoriaApp() {
         <header className="border-b border-[#2E2E34] pb-8">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
             <div className="min-w-0">
-              <EditorialNav active="curadoria" />
+              <EditorialNav
+                active="curadoria"
+                onProfileChanged={() => {
+                  setDossiersByCurator({});
+                  setActiveDossierIdByCurator({});
+                  setLoadingDossiers(true);
+                }}
+              />
               <p className="text-[11px] uppercase tracking-[0.22em] text-[#A8A298]">
                 Caderno de programação
               </p>
